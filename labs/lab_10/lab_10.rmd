@@ -1,0 +1,162 @@
+---
+title: "lab_10"
+author: "Derek Willis"
+date: "2025-01-16"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## You will need
+
+- Our usual libraries, plus some of the map-specific ones from the pre_lab. You'll also be fetching Census data in Q3. Read the questions carefully!
+
+## Load libraries and establish settings
+
+**Task** Create a codeblock and load appropriate packages and settings for this lab.
+
+```{r}
+# Load libraries
+
+library(tidyverse)
+library(sf)
+library(janitor)
+#library(maptools)
+library(tigris)
+#census_api_key("549950d36c22ff16455fe196bbbd01d63cfbe6cf")
+library(tidycensus)
+
+
+md_statewide_county <- read_csv("data/md_statewide_county.csv")
+county_outages_march2023 <- read_csv("data/county_outages_march2023.csv")
+ev <- read_csv("data/ev_2020_2023.csv") 
+```
+
+Let's explore Maryland elections, power outages and electric vehicle data and make some maps!
+
+## Questions
+
+**Q1.** Q1. In 2022, Maryland elected the state's first two African-American statewide office holders: Wes Moore as governor and Anthony Brown as attorney general. You want to compare the two's electoral performances. Using the `md_statewide_county.csv` file in the data folder, calculate the total number of votes for both the governor's race and the attorney general's race, then percentages for both Moore and Brown *based on the total of their respective contests*. Then calculate the difference between their percentages.
+
+Get the geometry for Maryland's counties using tigris and, joining that dataframe to your results dataframe, make a county-level map of the differences between Moore and Brown's percentages. What is the story here, and what is the county with the most interesting results?
+
+**A1. Moore and Brown both performed well and there wasn't a huge difference in their performance as a whole. I would say the story here is how much enthusiasm there was for the candidates.**
+
+```{r}
+total_votes <-md_statewide_county |>
+  mutate(
+    gov_total = Cox + Moore + Lashar + Wallace + Harding + Sefcik + GovWritein,
+    ag_total = Peroutka + Brown + AgWritein
+  )
+final_votes <- total_votes |>
+  mutate(
+    moore_pct = Moore / gov_total * 100,
+    brown_pct = Brown / ag_total * 100,
+    difference = moore_pct - brown_pct
+  )
+md_counties <- counties(state = "MD", cb = TRUE, year = 2022)
+md_votes_chr <- final_votes |>
+  mutate(GEOID = as.character(GEOID))
+
+md_counties_chr <- md_counties |>
+  mutate(GEOID = as.character(GEOID))
+
+md_map <- md_counties_chr |>
+  left_join(md_votes_chr, by = "GEOID")
+ggplot(md_map) +
+  geom_sf(aes(fill = difference)) +
+  scale_fill_viridis_b(option = "magma") +
+  labs(
+    title = "Difference Between Wes Moore and Anthony Brown's 2022 Performance",
+    subtitle = "Governor and Attorney General 2022 Maryland statewide election results by county",
+    fill = "Percentage-point\ndifference",
+    caption = "Source: Maryland State Board of Elections"
+  ) +
+  theme_minimal()
+```
+
+**Q2.** Make a county-level map to explore the number of customers impacted by power outages in Maryland from last March. Load the `county_outages_march2023.csv` file in the data folder and calculate a rate of customers with outages per 10,000 total customers for each county. Then join that dataframe to your Maryland counties dataframe you made in Q1 and create a county-level map of the results; you may need to tweak the fill scale to make the distinctions clearer. What's the potential story here? Given access to other months' outage data, what would your next steps be in reporting a story?
+
+**A2. I would look to see if Talbot County has historically been the most impacted by power outages, or if there was a particularly bad storm in March. I know Talbot highest the highest percentage of watermen per capita if any county in MD, curious if their work was impacted by the outages.**
+
+```{r}
+outage_rate <- county_outages_march2023 |>
+  mutate(outage_rate = outage_customers / total_customers * 10000)
+
+  map_outage_rate <- md_counties |>
+  mutate(NAMELSAD = str_remove(NAMELSAD, " County")) |>
+  mutate(NAMELSAD = case_when(
+    NAMELSAD == "Baltimore city" ~ "Baltimore City",
+    TRUE ~ NAMELSAD
+  )) |>
+  left_join(outage_rate, by = c("NAMELSAD" = "county"))
+  ggplot() +
+    geom_sf(data = map_outage_rate, aes(fill = outage_rate)) +
+    geom_sf_text(data = map_outage_rate, aes(label = NAMELSAD), size = 2.5,  color = "white") +
+    scale_fill_viridis_c() +
+    labs(
+      title = "Maryland Power Outages in March 2023",
+      subtitle = "Rate of power outages customers in Maryland experienced",
+      fill = "Outage rate",
+    ) +
+    theme_minimal()
+```
+
+**Q3.** You've been assigned a story about the use of electric vehicles in Maryland and you want to make a map of the prevalence of electric vehicles in each county. Load the `ev_2020_2023.csv` file, which has the number of electric and hybrid vehicles per county from July 2020 and March 2023 and calculate a percentage change for each county (remember, that's `new-old/old`). Using the Maryland counties dataframe you made for Q1, make a county map showing the percentage change. What counties stand out to you? What questions do you have about the changes you're seeing?
+
+Next, use tidycensus to retrieve county population data for Maryland from 2021 (you did this in the pre_lab) and join it to your vehicles dataframe. HINT: you may not need to join it on the county name, and you should already have the geometry!
+
+Then, calculate a per capita rate of electric & hybrid vehicles using the March 2023 figure and the population estimate. You will need to choose the "per capita" value.
+
+Finally, make a second county map showing the per capita rate. What counties stand out on this map? How is it different from the first one you made?
+
+**A3. The first map shows a rate change, while the second map shows the usage rate per capita. It makes sense that the more rural counties have a lower rate of usage, as there are likely fewer charging stations/dealerships in those areas. Its interesting Howard County has such a high usage rate, and that Caroline County saw such an increase, perhaps tax incentives?**
+
+```{r}
+pct_ev <- ev|>
+  mutate(pct_change = (march_2023 - july_2020) / july_2020 * 100)
+  
+  md_counties <- md_counties |>
+  mutate(county = NAMELSAD) |>
+  mutate(county = case_when(
+    county == "Baltimore city" ~ "Baltimore City",
+    TRUE ~ str_remove(county, " County")
+  ))
+  
+  md_ev <- md_counties |>
+    left_join(pct_ev, by = "county")
+  
+  ggplot(md_ev) +
+    geom_sf(aes(fill = pct_change), color = "white") +
+    scale_fill_viridis_c(option = "magma", direction = -1, name = "% change") +
+    labs(title = "Change in electric & hybrid vehicle usage, July 2020 to March 2023") +
+    theme_minimal()
+  
+  md_county_population <- get_acs(geography = "county",
+                                 variables = c(population = "B01001_001"),
+                                 year = 2021,
+                                 state = "MD",
+                                 geometry = TRUE)
+  
+  md_county_population <- md_county_population |>
+    rename(county = NAME) |>
+    mutate(county = str_to_title(str_remove_all(county, ", Maryland| County"))) |>
+    mutate(county = str_trim(county, side = "both")) |>
+    rename(population = estimate) |>
+    select(county, population, geometry)
+  
+  md_ev <- md_ev |>
+    left_join(st_drop_geometry(md_county_population), by = "county")
+  
+ md_ev <- md_ev|>
+  mutate(ev_per_1000 = march_2023 / population * 1000)  
+  
+ ggplot(md_ev) +
+   geom_sf(aes(fill = ev_per_1000), color = "white") +
+   geom_sf_text(aes(label = county), size = 2.5, color = "white") +
+   scale_fill_viridis_c(option = "magma", direction = -1, name = "Per 1,000 people") +
+   labs(title = "Electric & hybrid vehicles usage per capita, March 2023") +
+   theme_minimal()
+```
